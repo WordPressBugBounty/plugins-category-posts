@@ -12,7 +12,7 @@ Plugin Name: Category Posts Block
 Plugin URI: https://wordpress.org/plugins/category-posts/
 Description: Shows a list of recent posts from a category - with thumbnails, excerpt and a load more button.
 Author: TipTopPress
-Version: 5.1.2
+Version: 5.2.0
 Author URI: https://tiptoppress.com
 Text Domain: category-posts
 Domain Path: /languages
@@ -25,8 +25,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-const VERSION        	= '5.1.2';
-const DOC_URL        	= 'https://tiptoppress.com/category-posts-widget/documentation-5-0/';
+const VERSION        	= '5.2.0';
+const DOC_URL        	= 'https://tiptoppress.com/category-posts-widget/documentation/';
 const PRO_URL        	= 'https://demo.tiptoppress.com/';
 const SUPPORT_URL    	= 'https://wordpress.org/support/plugin/category-posts/';
 const SHORTCODE_NAME 	= 'catposts';
@@ -42,6 +42,7 @@ require_once __DIR__ . '/class-widget.php';
 require_once __DIR__ . '/loadmore.php';
 require_once __DIR__ . '/localizeddate.php';
 require_once __DIR__ . '/cat-posts-block.php';
+require_once __DIR__ . '/template-links.php';
 
 /**
  *  Adds the "Customize" link to the Toolbar on edit mode.
@@ -385,6 +386,27 @@ function upgrade_settings( $settings ) {
 }
 
 /**
+ * How the list offers more posts: 'none', 'loadmore' or 'pages'.
+ *
+ * The choice exists for the block only. Widgets, shortcodes and blocks saved
+ * before it existed only have the "Enable Load More" checkbox, an empty or
+ * unknown choice is derived from it.
+ *
+ * @param array $settings The widget or block settings.
+ *
+ * @return string 'none', 'loadmore' or 'pages'.
+ *
+ * @since 5.1.3
+ */
+function pagination_type( $settings ) {
+	if ( isset( $settings['pagination_type'] ) && in_array( $settings['pagination_type'], array( 'none', 'loadmore', 'pages' ), true ) ) {
+		return $settings['pagination_type'];
+	}
+
+	return ( isset( $settings['enable_loadmore'] ) && $settings['enable_loadmore'] ) ? 'loadmore' : 'none';
+}
+
+/**
  * Convert pre 4.8 settings into template
  *
  * @param  array $instance Array which contains the various settings.
@@ -451,6 +473,11 @@ add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), __NAMESPACE__ 
  * @param array $links The current links about to be displayed.
  */
 function add_action_links( $links ) {
+
+	$links = array_merge(
+		array( '<a href="' . esc_url( admin_url( 'options-general.php?page=' . SETTINGS_PAGE ) ) . '">' . esc_html__( 'Settings', 'category-posts' ) . '</a>' ),
+		$links
+	);
 
 	if ( ! class_exists( '\\termcategoryPostsPro\\Widget' ) ) {
 		$pro_link = array(
@@ -1041,6 +1068,7 @@ add_action( 'customize_save_after', __NAMESPACE__ . '\customize_save_after', 100
  *  @since 4.7
  */
 function uninstall() {
+	delete_option( ADMIN_LINKS_OPTION );
 	delete_option( 'widget-' . WIDGET_BASE_ID ); // delete the option storing the widget options.
 	delete_post_meta_by_key( SHORTCODE_META ); // delete the meta storing the shortcode.
 	// delete_metadata( 'user', 0, __NAMESPACE__, '', true );  // delete all user metadata.	// df 2024-03-26 Deletion failed: https://wordpress.org/support/topic/deletion-failed-there-has-been-a-critical-error-on-this-website-5/

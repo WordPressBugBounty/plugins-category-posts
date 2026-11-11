@@ -5,6 +5,7 @@
 	"category": "widgets",
 	"icon": "admin-post",
 	"description": "Shows a list of recent posts from a category - with thumbnails, excerpt and a load more button.",
+	"usesContext": [ "templateSlug", "postId", "queryId" ],
 	"textdomain": "category-posts",
 	"attributes": {
 		"title": {
@@ -187,6 +188,17 @@
 			"type": "boolean",
 			"default": false
 		},
+		"queryType": {
+			"type": "string",
+			"enum": [ "custom", "default", "context" ]
+		},
+		"contextSame": {
+			"type": "array"
+		},
+		"paginationType": {
+			"type": "string",
+			"default": ""
+		},
 		"enableLoadmore": {
 			"type": "boolean",
 			"default": false
@@ -233,7 +245,7 @@
 		},
 		"ver": {
 			"type": "string",
-			"default": "5.1.2"
+			"default": "5.2.0"
 		},
 		"instanceId": {
 			"type": "number"
@@ -245,7 +257,43 @@
 	},
 	"supports": {
 		"align": true,
-		"html": false
+		"html": false,
+		"color": {
+			"gradients": true,
+			"link": true,
+			"__experimentalDefaultControls": {
+				"background": true,
+				"text": true,
+				"link": true
+			}
+		},
+		"spacing": {
+			"margin": true,
+			"padding": true,
+			"__experimentalDefaultControls": {
+				"margin": false,
+				"padding": false
+			}
+		},
+		"typography": {
+			"fontSize": true,
+			"lineHeight": true,
+			"__experimentalFontFamily": true,
+			"__experimentalFontWeight": true,
+			"__experimentalFontStyle": true,
+			"__experimentalTextTransform": true,
+			"__experimentalTextDecoration": true,
+			"__experimentalLetterSpacing": true,
+			"__experimentalDefaultControls": {
+				"fontSize": true
+			}
+		},
+		"__experimentalBorder": {
+			"radius": true,
+			"color": true,
+			"width": true,
+			"style": true
+		}
 	},
 	"editorScript": "file:./build/index.js",
 	"editorStyle": [

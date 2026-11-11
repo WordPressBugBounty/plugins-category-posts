@@ -34,6 +34,51 @@ class Widget extends \WP_Widget {
 	public $instance = array();
 
 	/**
+	 * The page of the list shown, set by get_elements_HTML() for pagination.
+	 *
+	 * @var int
+	 */
+	public $current_page = 1;
+
+	/**
+	 * The number of pages of the list, set by get_elements_HTML() for pagination.
+	 *
+	 * @var int
+	 */
+	public $total_pages = 0;
+
+	/**
+	 * What the editor preview stands in for the page the list is on, resolved
+	 * from the template or post being edited, see preview_context().
+	 *
+	 * @var array|null
+	 */
+	public $preview_context = null;
+
+	/**
+	 * The slug of the template the editor preview is for, empty if none.
+	 *
+	 * @var string
+	 */
+	public $preview_template_slug = '';
+
+	/**
+	 * The query variables of the page, for "load more" of a list which took
+	 * over the query of the page, see inherited_query().
+	 *
+	 * @var array|null
+	 */
+	public $inherited_vars = null;
+
+	/**
+	 * What the page is about, for "load more" of a list with "Query type:
+	 * Matching" on a page without a current post, see page_context_vars().
+	 *
+	 * @var array|null
+	 */
+	public $page_context = null;
+
+	/**
 	 * Widget constructor.
 	 */
 	public function __construct() {
@@ -243,14 +288,51 @@ class Widget extends \WP_Widget {
 	}
 
 	/**
+	 * The ID of the post to leave out when "Exclude current post" is active.
+	 *
+	 * On a singular page that is the current post. A "load more" request is a
+	 * REST request without a singular context, there the ID the first page was
+	 * rendered for is passed in. It comes from the client, so it is only taken
+	 * when it belongs to a published post of a publicly viewable post type.
+	 *
+	 * @param array      $instance    Array which contains the various settings.
+	 * @param int|string $singular_id The ID of the post the list was rendered in,
+	 *                                empty or 0 if there is none.
+	 *
+	 * @return int The ID of the post to exclude, 0 if none.
+	 *
+	 * @since 5.1.3
+	 */
+	public function excluded_post_id( $instance, $singular_id = 0 ) {
+		if ( empty( $instance['exclude_current_post'] ) ) {
+			return 0;
+		}
+
+		if ( is_singular() ) {
+			return (int) get_the_ID();
+		}
+
+		$singular_id = (int) $singular_id;
+		if ( 0 < $singular_id
+				&& 'publish' === get_post_status( $singular_id )
+				&& is_post_type_viewable( get_post_type( $singular_id ) ) ) {
+			return $singular_id;
+		}
+
+		return 0;
+	}
+
+	/**
 	 * Calculate the wp-query arguments matching the filter settings of the widget
 	 *
-	 * @param  array $instance Array which contains the various settings.
+	 * @param  array      $instance    Array which contains the various settings.
+	 * @param  int|string $singular_id The ID of the post the list was rendered in, used
+	 *                                 to exclude it when loading more items. Optional.
 	 * @return array The array that can be fed to wp_Query to get the relevant posts
 	 *
 	 * @since 4.6
 	 */
-	public function queryArgs( $instance ) {
+	public function queryArgs( $instance, $singular_id = 0 ) {
 		$valid_sort_orders = array(
 								'date', 'title', 'comment_count', 'rand'
 							);
@@ -300,8 +382,9 @@ class Widget extends \WP_Widget {
 			}
 		}
 
-		if ( is_singular() && isset( $instance['exclude_current_post'] ) && $instance['exclude_current_post'] ) {
-			$args['post__not_in'] = array( get_the_ID() );
+		$exclude_current_post = $this->excluded_post_id( $instance, $singular_id );
+		if ( $exclude_current_post ) {
+			$args['post__not_in'] = array( $exclude_current_post );
 		}
 
 		if ( isset( $instance['hideNoThumb'] ) && $instance['hideNoThumb'] ) {
@@ -386,13 +469,21 @@ class Widget extends \WP_Widget {
 			}
 		}
 
-		if ( ! ( isset( $instance['hide_title'] ) && $instance['hide_title'] ) ) {
-			$ret = $before_title;
+		$hidden = isset( $instance['hide_title'] ) && $instance['hide_title'];
+		$title  = '';
+		if ( ! $hidden ) {
 			if ( isset( $instance['is_shortcode'] ) ) {
 				$title = esc_html( $instance['title'] );
 			} else {
 				$title = apply_filters( 'widget_title', $instance['title'], $instance, WIDGET_BASE_ID );
 			}
+			// Without an archive the placeholders are empty, a title left without
+			// text is dropped.
+			$title = $this->replace_archive_placeholders( (string) $title );
+		}
+
+		if ( '' !== trim( wp_strip_all_tags( $title ) ) ) {
+			$ret = $before_title;
 
 			if ( isset( $instance['title_link'] ) && $instance['title_link'] ) {
 				$new_tab_attr = '';
@@ -411,13 +502,155 @@ class Widget extends \WP_Widget {
 			}
 
 			$ret .= $after_title;
-		}
-
-		if ( ! ( isset( $instance['hide_title'] ) && $instance['hide_title'] ) ) {
-			$ret = $this->add_heading_level( $instance, $ret, 'title_level' );
+			$ret  = $this->add_heading_level( $instance, $ret, 'title_level' );
 		}
 
 		return $ret;
+	}
+
+	/**
+	 * The placeholders of the title, which stand for the page the list is on.
+	 *
+	 * @return string[] The placeholders.
+	 *
+	 * @since 5.1.3
+	 */
+	public static function archive_placeholders() {
+		return array( '%archive_title%', '%archive_name%' );
+	}
+
+	/**
+	 * Replace the placeholders of the page the list is on in a text, see
+	 * archive_placeholder_values().
+	 *
+	 * @param string $text The text, already escaped.
+	 *
+	 * @return string The text with the placeholders replaced.
+	 *
+	 * @since 5.1.3
+	 */
+	public function replace_archive_placeholders( $text ) {
+		$text  = (string) $text;
+		$found = false;
+		foreach ( self::archive_placeholders() as $placeholder ) {
+			if ( false !== strpos( $text, $placeholder ) ) {
+				$found = true;
+				break;
+			}
+		}
+
+		return $found ? strtr( $text, $this->archive_placeholder_values() ) : $text;
+	}
+
+	/**
+	 * The values of the placeholders of the page the list is on, as HTML.
+	 *
+	 * %archive_title%: the title of the archive as the theme shows it, from
+	 * get_the_archive_title(), like "Category: News". %archive_name%: the same
+	 * without the prefix, like "News". Empty where the page is no archive.
+	 *
+	 * @return string[] The values, keyed by placeholder.
+	 *
+	 * @since 5.1.3
+	 */
+	public function archive_placeholder_values() {
+		if ( $this->is_editor_preview() ) {
+			return $this->preview_archive_placeholder_values();
+		}
+
+		$values = array_fill_keys( self::archive_placeholders(), '' );
+
+		if ( is_archive() ) {
+			$values['%archive_title%'] = get_the_archive_title();
+
+			// The same title without prefix, so the title of every kind of archive
+			// still comes from core.
+			$no_prefix = function () {
+				return '';
+			};
+			add_filter( 'get_the_archive_title_prefix', $no_prefix, PHP_INT_MAX );
+			$values['%archive_name%'] = get_the_archive_title();
+			remove_filter( 'get_the_archive_title_prefix', $no_prefix, PHP_INT_MAX );
+		}
+
+		return $values;
+	}
+
+	/**
+	 * The values of the placeholders of the page in the editor preview, which
+	 * has no archive.
+	 *
+	 * They are built from what the edited template stands for, see
+	 * preview_context(), without the filter get_the_archive_title, which needs
+	 * the real archive. A template for one term, author or post type gets its
+	 * title like on the front end. A template for all of them gets the kind of
+	 * archive with "Name", like the core query title block, so it is clear the
+	 * front end shows the term of the page there.
+	 *
+	 * @return string[] The values, keyed by placeholder.
+	 *
+	 * @since 5.1.3
+	 */
+	protected function preview_archive_placeholder_values() {
+		$context = $this->preview_context;
+		$label   = ''; // The kind of archive, for templates for all of them.
+		$prefix  = '';
+		$name    = '';
+
+		// phpcs:disable WordPress.WP.I18n.MissingArgDomain -- The strings of core, so the preview reads like the front end.
+		if ( $context && 'term' === $context['type'] ) {
+			$term     = $context['object'];
+			$taxonomy = get_taxonomy( $term->taxonomy );
+			$name     = esc_html( $term->name );
+			if ( 'category' === $term->taxonomy ) {
+				$prefix = _x( 'Category:', 'category archive title prefix' );
+			} elseif ( 'post_tag' === $term->taxonomy ) {
+				$prefix = _x( 'Tag:', 'tag archive title prefix' );
+			} elseif ( $taxonomy ) {
+				/* translators: %s: Taxonomy singular name. */
+				$prefix = sprintf( _x( '%s:', 'taxonomy term archive title prefix' ), $taxonomy->labels->singular_name );
+			}
+		} elseif ( $context && 'author' === $context['type'] ) {
+			$name   = esc_html( $context['object']->display_name );
+			$prefix = _x( 'Author:', 'author archive title prefix' );
+		} elseif ( preg_match( '/^archive-(.+)$/', (string) $this->preview_template_slug, $m ) && post_type_exists( $m[1] ) ) {
+			$name   = esc_html( get_post_type_object( $m[1] )->labels->name );
+			$prefix = _x( 'Archives:', 'post type archive title prefix' );
+		} else {
+			$slug     = (string) $this->preview_template_slug;
+			$taxonomy = null;
+			if ( 'category' === $slug || 'tag' === $slug ) {
+				$taxonomy = get_taxonomy( 'tag' === $slug ? 'post_tag' : 'category' );
+			} elseif ( 0 === strpos( $slug, 'taxonomy-' ) ) {
+				$taxonomy = get_taxonomy( substr( $slug, strlen( 'taxonomy-' ) ) );
+			}
+			if ( $taxonomy ) {
+				$label = $taxonomy->labels->singular_name;
+			} elseif ( 'date' === $slug ) {
+				$label = __( 'Date', 'category-posts' );
+			} elseif ( 'author' === $slug ) {
+				$label = __( 'Author', 'category-posts' );
+			}
+		}
+
+		if ( '' !== $name ) {
+			/* translators: 1: Title prefix. 2: Title. */
+			$title = sprintf( _x( '%1$s %2$s', 'archive title' ), esc_html( $prefix ), '<span>' . $name . '</span>' );
+		} elseif ( '' !== $label ) {
+			/* translators: %s: Kind of archive, like "Category" or "Author". */
+			$title = esc_html( sprintf( __( '%s: Name', 'category-posts' ), $label ) );
+			/* translators: %s: Kind of archive, like "Category" or "Author". */
+			$name = esc_html( sprintf( __( '%s name', 'category-posts' ), $label ) );
+		} else {
+			$title = esc_html__( 'Archive type: Name', 'category-posts' );
+			$name  = esc_html__( 'Archive title', 'category-posts' );
+		}
+		// phpcs:enable WordPress.WP.I18n.MissingArgDomain
+
+		return array(
+			'%archive_title%' => $title,
+			'%archive_name%'  => $name,
+		);
 	}
 
 	/**
@@ -475,30 +708,14 @@ class Widget extends \WP_Widget {
 	}
 
 	/**
-	 * Calculate the HTML of the load more button based on the widget settings
+	 * The ID of this list as used by "load more" and the pagination, like
+	 * 'widget-3', 'block-2' or 'shortcode-12'.
 	 *
-	 * @param  array $instance Array which contains the various settings.
+	 * @return string The ID.
 	 *
-	 * @return string The HTML for the load more area
-	 *
-	 * @since 4.9
+	 * @since 5.1.3
 	 */
-	public function loadMoreHTML( $instance ) {
-		global $post_count;
-
-		if ( ! $instance['enable_loadmore'] || $post_count <= $instance['num'] ) {
-			return '';
-		}
-
-		$ret = '<div class="' . __NAMESPACE__ . '-loadmore">';
-		$context = 0;
-		if ( is_singular() ) {
-			$context = get_the_ID();
-		}
-
-		wp_enqueue_script( 'jquery' );
-		add_action( 'wp_footer', __NAMESPACE__ . '\embed_loadmore_scripts', 100 );
-
+	public function list_id() {
 		// We rely on the widget number to be properly set.
 		// but need a slight different handling for proper widgets.
 		if ( is_int( $this->number ) ) {
@@ -507,9 +724,539 @@ class Widget extends \WP_Widget {
 		} else {
 			$id = str_replace( WIDGET_BASE_ID . '-', '', $this->number );
 		}
-		if ( 0 === strpos( $this->number, 'block-' ) ) {
+		if ( 0 === strpos( (string) $this->number, 'block-' ) ) {
 			$id = 'block-' . substr( $this->number, 6 );
 		}
+
+		return (string) $id;
+	}
+
+	/**
+	 * The name of the URL parameter holding the page of this list.
+	 *
+	 * Each list gets its own parameter rather than /page/N/, so several lists
+	 * on one page are paged independently, and on a single post the page of
+	 * the post itself (<!--nextpage-->) is not touched.
+	 *
+	 * @return string The parameter name, like 'cpwp-block-2-page'.
+	 *
+	 * @since 5.1.3
+	 */
+	public function pagination_param() {
+		return 'cpwp-' . $this->list_id() . '-page';
+	}
+
+	/**
+	 * The page of this list requested in the URL, 1 if none.
+	 *
+	 * @return int The page number.
+	 *
+	 * @since 5.1.3
+	 */
+	public function current_page() {
+		$param = $this->pagination_param();
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read only, public pagination.
+		$page = isset( $_GET[ $param ] ) ? (int) $_GET[ $param ] : 1;
+
+		return max( 1, $page );
+	}
+
+	/**
+	 * Calculate the HTML of the pagination below the list.
+	 *
+	 * Page numbers with a previous and a next link. Relies on get_elements_HTML()
+	 * having run for the first page of the list, it sets the current and the
+	 * total number of pages.
+	 *
+	 * @param array $instance Array which contains the various settings.
+	 *
+	 * @return string The HTML of the pagination, empty if there is only one page.
+	 *
+	 * @since 5.1.3
+	 */
+	public function paginationHTML( $instance ) {
+		$total   = (int) $this->total_pages;
+		$current = min( (int) $this->current_page, $total );
+		if ( 2 > $total ) {
+			return '';
+		}
+
+		$inherit = ! empty( $instance['inherit_query'] );
+		$param   = $this->pagination_param();
+		$base    = remove_query_arg( $param );
+		$link    = function ( $page ) use ( $param, $base, $inherit ) {
+			if ( $inherit ) {
+				// The pages of the page itself, /page/N/ or ?paged=N.
+				return esc_url( get_pagenum_link( $page ) );
+			}
+			return esc_url( 1 === $page ? $base : add_query_arg( $param, $page, $base ) );
+		};
+
+		$links = paginate_links(
+			array(
+				'base'      => $inherit ? str_replace( '999999999', '%#%', $link( 999999999 ) ) : add_query_arg( $param, '%#%', $base ),
+				'format'    => '',
+				'current'   => $current,
+				'total'     => $total,
+				'prev_text' => esc_html__( '« Previous', 'category-posts' ),
+				'next_text' => esc_html__( 'Next »', 'category-posts' ),
+			)
+		);
+		// paginate_links() builds the link to the first page from the base too,
+		// the first page has no parameter.
+		$first = $inherit ? str_replace( '999999999', '1', $link( 999999999 ) ) : esc_url( add_query_arg( $param, 1, $base ) );
+		$links = str_replace( '"' . $first . '"', '"' . $link( 1 ) . '"', $links );
+
+		return '<nav class="' . __NAMESPACE__ . '-pagination" aria-label="' . esc_attr__( 'Posts pagination', 'category-posts' ) . '">' .
+				$links .
+			'</nav>';
+	}
+
+	/**
+	 * Whether the list is rendered for the editor preview, a REST request
+	 * without a page of its own.
+	 *
+	 * @return bool True in the editor preview.
+	 *
+	 * @since 5.1.3
+	 */
+	protected function is_editor_preview() {
+		return defined( 'REST_REQUEST' ) && REST_REQUEST;
+	}
+
+	/**
+	 * The query type of a list: 'custom', 'default' (the query of the page) or
+	 * 'context' ("Matching": the category of the page, with the query of the list).
+	 *
+	 * @param array $instance Array which contains the various settings.
+	 *
+	 * @return string The query type.
+	 *
+	 * @since 5.1.3
+	 */
+	public function query_type( $instance ) {
+		if ( isset( $instance['query_type'] ) && in_array( $instance['query_type'], array( 'custom', 'default', 'context' ), true ) ) {
+			return $instance['query_type'];
+		}
+
+		return empty( $instance['inherit_query'] ) ? 'custom' : 'default';
+	}
+
+	/**
+	 * What a list with "Query type: Matching" can take from the page it is on.
+	 *
+	 * With a current post (a single post page, an entry of a Query Loop, the
+	 * post of the editor preview) its categories, see post_context_vars().
+	 * Without, the category of a category archive, see page_context_vars().
+	 *
+	 * @param int|string $singular_id The current post, 0 or empty if none.
+	 *
+	 * @return array The context, see page_context_vars().
+	 *
+	 * @since 5.1.3
+	 */
+	public function context_vars( $singular_id = 0 ) {
+		$singular_id = (int) $singular_id;
+		if ( 0 < $singular_id ) {
+			$post = get_post( $singular_id );
+			// The ID may come from the client ("load more"), drafts only for those
+			// who may read them, like in the editor preview.
+			if ( $post && ( ( 'publish' === $post->post_status && is_post_type_viewable( $post->post_type ) )
+					|| current_user_can( 'read_post', $post->ID ) ) ) {
+				return $this->post_context_vars( $post );
+			}
+		}
+
+		if ( null !== $this->page_context ) {
+			return $this->page_context;
+		}
+
+		if ( $this->is_editor_preview() ) {
+			return $this->preview_page_context_vars();
+		}
+
+		return $this->page_context_vars();
+	}
+
+	/**
+	 * What a post has: its categories. The post itself is left out of the list.
+	 *
+	 * @param \WP_Post $post The post.
+	 *
+	 * @return array The context, see page_context_vars().
+	 *
+	 * @since 5.1.3
+	 */
+	public function post_context_vars( $post ) {
+		$cats = array();
+		if ( is_object_in_taxonomy( $post->post_type, 'category' ) ) {
+			$terms = wp_get_object_terms( $post->ID, 'category', array( 'fields' => 'ids' ) );
+			$cats  = is_wp_error( $terms ) ? array() : array_map( 'intval', $terms );
+		}
+
+		return array(
+			'singular' => true,
+			'cat'      => $cats,
+			'exclude'  => (int) $post->ID,
+		);
+	}
+
+	/**
+	 * What the page the list is shown on is about: the category of a category
+	 * archive. Tags, custom taxonomies, authors, dates and the search are left
+	 * to the Pro version.
+	 *
+	 * @return array Array with 'singular' (false), 'cat' (category IDs, empty
+	 *               if none) and, for a post, 'exclude'.
+	 *
+	 * @since 5.1.3
+	 */
+	public function page_context_vars() {
+		$vars = array(
+			'singular' => false,
+			'cat'      => array(),
+		);
+
+		if ( is_category() ) {
+			$term = get_queried_object();
+			if ( $term instanceof \WP_Term ) {
+				$vars['cat'] = array( (int) $term->term_id );
+			}
+		}
+
+		return $vars;
+	}
+
+	/**
+	 * What the page the edited template stands for is about, for the editor
+	 * preview, see preview_context(): the category of a template for one
+	 * category. Templates for all categories stand for nothing in particular.
+	 *
+	 * @return array The context, see page_context_vars().
+	 *
+	 * @since 5.1.3
+	 */
+	public function preview_page_context_vars() {
+		$context = $this->preview_context;
+		$vars    = array(
+			'singular' => false,
+			'cat'      => array(),
+		);
+
+		if ( $context && 'term' === $context['type'] && 'category' === $context['object']->taxonomy ) {
+			$vars['cat'] = array( (int) $context['object']->term_id );
+		}
+
+		return $vars;
+	}
+
+	/**
+	 * The fields chosen under "Match by": 'tax:category' or none. Without a
+	 * choice stored, the category.
+	 *
+	 * @param array $instance Array which contains the various settings.
+	 *
+	 * @return string[] The fields.
+	 *
+	 * @since 5.1.3
+	 */
+	public function context_fields( $instance ) {
+		if ( isset( $instance['context_same'] ) && is_array( $instance['context_same'] ) ) {
+			return array_values( array_map( 'strval', $instance['context_same'] ) );
+		}
+
+		return array( 'tax:category' );
+	}
+
+	/**
+	 * The settings of a list with "Query type: Matching" for its own query.
+	 *
+	 * The category is not a filter then, it comes from the page.
+	 *
+	 * @param array $instance Array which contains the various settings.
+	 *
+	 * @return array The settings.
+	 *
+	 * @since 5.1.3
+	 */
+	public function context_query_instance( $instance ) {
+		unset( $instance['cat'] );
+
+		return $instance;
+	}
+
+	/**
+	 * Limit the query of a list to what it takes from the page.
+	 *
+	 * The categories of the page count only with "Match by: Category", and only
+	 * when the page has any. Several categories of a post: one of them.
+	 * "Exclude child categories" holds for the categories from the page. On a
+	 * single post the post itself is left out.
+	 *
+	 * @param array       $args     The query arguments of the list, see queryArgs().
+	 * @param array|false $vars     The context, see page_context_vars(), false if
+	 *                              it is not known.
+	 * @param array       $instance Array which contains the various settings.
+	 *
+	 * @return array The query arguments.
+	 *
+	 * @since 5.1.3
+	 */
+	public function apply_context_vars( $args, $vars, $instance ) {
+		if ( false === $vars ) {
+			$args['post__in'] = array( 0 );
+			return $args;
+		}
+
+		if ( in_array( 'tax:category', $this->context_fields( $instance ), true ) && ! empty( $vars['cat'] ) ) {
+			$args['tax_query'] = array(
+				array(
+					'taxonomy'         => 'category',
+					'field'            => 'term_id',
+					'terms'            => array_map( 'intval', (array) $vars['cat'] ),
+					'include_children' => empty( $instance['no_cat_childs'] ),
+				),
+			);
+		}
+
+		if ( ! empty( $vars['exclude'] ) ) {
+			$args['post__not_in'] = array_values( array_unique( array_merge( isset( $args['post__not_in'] ) ? (array) $args['post__not_in'] : array(), array( (int) $vars['exclude'] ) ) ) );
+		}
+
+		return $args;
+	}
+
+	/**
+	 * The posts of a list which took over the query of the page it is on
+	 * ("Query type: Default").
+	 *
+	 * On the front end the posts the page already has, without another query.
+	 * For "load more" a query from the signed query variables of the page,
+	 * see sign_inherited_query(), and nothing without them. In the editor
+	 * preview, which has no page, a query for what the edited template stands
+	 * for, see preview_query_vars().
+	 *
+	 * @param array $instance Array which contains the various settings.
+	 * @param int   $start    The start element for "load more", 1 based, 0 for the first page.
+	 * @param int   $number   The number of elements for "load more".
+	 *
+	 * @return \WP_Query The query.
+	 *
+	 * @since 5.1.3
+	 */
+	public function inherited_query( $instance, $start = 0, $number = 0 ) {
+		$per_page = max( 1, (int) $instance['num'] );
+
+		if ( 0 < (int) $start ) {
+			if ( ! is_array( $this->inherited_vars ) ) {
+				return new \WP_Query();
+			}
+			$vars                        = $this->inherited_vars;
+			$vars['posts_per_page']      = 0 < (int) $number ? (int) $number : $per_page;
+			$vars['offset']              = max( 0, (int) $start - 1 );
+			$vars['ignore_sticky_posts'] = true;
+			return new \WP_Query( $vars );
+		}
+
+		if ( $this->is_editor_preview() ) {
+			return new \WP_Query(
+				array_merge(
+					$this->preview_query_vars(),
+					array(
+						'posts_per_page'      => $per_page,
+						'ignore_sticky_posts' => true,
+					)
+				)
+			);
+		}
+
+		// The posts the page already has, in a query of its own so the loop of the
+		// list does not move the main loop.
+		global $wp_query;
+		$query                = new \WP_Query();
+		$query->query         = $wp_query->query;
+		$query->query_vars    = $wp_query->query_vars;
+		$query->posts         = $wp_query->posts;
+		$query->post_count    = count( (array) $wp_query->posts );
+		$query->found_posts   = (int) $wp_query->found_posts;
+		$query->max_num_pages = (int) $wp_query->max_num_pages;
+
+		return $query;
+	}
+
+	/**
+	 * The query the editor preview of a list which took over the query of the
+	 * page uses: the posts of what the edited template stands for.
+	 *
+	 * @return array The query variables.
+	 *
+	 * @since 5.1.3
+	 */
+	public function preview_query_vars() {
+		$context = $this->preview_context;
+		$vars    = array( 'post_type' => 'post' );
+
+		if ( $context ) {
+			switch ( $context['type'] ) {
+				case 'term':
+					$taxonomy          = get_taxonomy( $context['object']->taxonomy );
+					$vars['post_type'] = $taxonomy ? $taxonomy->object_type : 'post';
+					$vars['tax_query'] = array(
+						array(
+							'taxonomy' => $context['object']->taxonomy,
+							'field'    => 'term_id',
+							'terms'    => (int) $context['object']->term_id,
+						),
+					);
+					break;
+				case 'author':
+					$vars['author'] = (int) $context['object']->ID;
+					break;
+				case 'post':
+					$vars['p']         = (int) $context['object']->ID;
+					$vars['post_type'] = $context['object']->post_type;
+					break;
+			}
+		} elseif ( preg_match( '/^archive-(.+)$/', (string) $this->preview_template_slug, $m ) && post_type_exists( $m[1] ) ) {
+			$vars['post_type'] = $m[1];
+		}
+
+		return $vars;
+	}
+
+	/**
+	 * What the page an edited template or post stands for, for the editor
+	 * preview, which has no page of its own.
+	 *
+	 * Templates for one term, author or post ('category-{slug}', 'tag-{slug}',
+	 * 'taxonomy-{taxonomy}-{slug}', 'author-{nicename}', 'single-{type}-{slug}',
+	 * 'page-{slug}') name it. Templates for all of them ('archive', 'category',
+	 * 'tag', 'taxonomy-{taxonomy}', 'date', 'author', 'single',
+	 * 'single-{type}', 'page') stand for nothing in particular, like in the
+	 * preview of the core Query Loop, which shows the latest posts there. In
+	 * the post editor, without a template, the post being edited.
+	 *
+	 * @param string $slug    The template slug, empty outside the site editor.
+	 * @param int    $post_id The post being edited, 0 if none.
+	 *
+	 * @return array|null Array with 'type' ('term', 'author' or 'post') and
+	 *                    'object', null for a template for all terms, authors
+	 *                    or posts.
+	 *
+	 * @since 5.1.3
+	 */
+	public function preview_context( $slug, $post_id = 0 ) {
+		$slug = (string) $slug;
+
+		if ( '' === $slug ) {
+			$post = $post_id ? get_post( $post_id ) : null;
+			return $post ? array( 'type' => 'post', 'object' => $post ) : null;
+		}
+
+		// Terms.
+		$taxonomy = '';
+		$name     = null;
+		if ( preg_match( '/^(category|tag)(?:-(.+))?$/', $slug, $m ) ) {
+			$taxonomy = ( 'tag' === $m[1] ) ? 'post_tag' : 'category';
+			$name     = isset( $m[2] ) ? $m[2] : '';
+		} elseif ( 0 === strpos( $slug, 'taxonomy-' ) ) {
+			$taxonomy = $this->longest_prefix( substr( $slug, strlen( 'taxonomy-' ) ), get_taxonomies() );
+			$name     = ( '' === $taxonomy ) ? null : (string) substr( $slug, strlen( 'taxonomy-' . $taxonomy ) + 1 );
+		}
+		if ( null !== $name ) {
+			if ( '' === $name || ! taxonomy_exists( $taxonomy ) ) {
+				return null;
+			}
+			$term = get_term_by( 'slug', $name, $taxonomy );
+			if ( ! $term ) {
+				$term = get_term_by( 'slug', sanitize_title( urldecode( $name ) ), $taxonomy );
+			}
+			return $term ? array( 'type' => 'term', 'object' => $term ) : null;
+		}
+
+		// Authors.
+		if ( preg_match( '/^author-(.+)$/', $slug, $m ) ) {
+			$user = get_user_by( 'slug', $m[1] );
+			if ( ! $user && ctype_digit( $m[1] ) ) {
+				$user = get_user_by( 'id', (int) $m[1] );
+			}
+			return $user ? array( 'type' => 'author', 'object' => $user ) : null;
+		}
+
+		// Single posts and pages.
+		$type = null;
+		$name = '';
+		if ( 0 === strpos( $slug, 'single-' ) ) {
+			$type = $this->longest_prefix( substr( $slug, strlen( 'single-' ) ), get_post_types() );
+			$name = ( '' === $type ) ? '' : (string) substr( $slug, strlen( 'single-' . $type ) + 1 );
+		} elseif ( preg_match( '/^page(?:-(.+))?$/', $slug, $m ) ) {
+			$type = 'page';
+			$name = isset( $m[1] ) ? $m[1] : '';
+		}
+		if ( null === $type || '' === $name ) {
+			return null;
+		}
+		$post = get_page_by_path( $name, OBJECT, $type ? $type : 'post' );
+
+		return $post ? array( 'type' => 'post', 'object' => $post ) : null;
+	}
+
+	/**
+	 * The longest name that the text is or starts with, followed by a dash.
+	 * Taxonomy and post type names may contain dashes themselves.
+	 *
+	 * @param string   $text  The text.
+	 * @param string[] $names The candidate names.
+	 *
+	 * @return string The name, empty if none fits.
+	 *
+	 * @since 5.1.3
+	 */
+	private function longest_prefix( $text, $names ) {
+		$found = '';
+		foreach ( $names as $name ) {
+			if ( ( $text === $name || 0 === strpos( $text, $name . '-' ) ) && strlen( $name ) > strlen( $found ) ) {
+				$found = $name;
+			}
+		}
+
+		return $found;
+	}
+
+	/**
+	 * Calculate the HTML of the load more button based on the widget settings
+	 *
+	 * @param  array    $instance        Array which contains the various settings.
+	 * @param  int|null $current_post_id The post the list is shown for, null to
+	 *                                   take the post of a single post page.
+	 *
+	 * @return string The HTML for the load more area
+	 *
+	 * @since 4.9
+	 */
+	public function loadMoreHTML( $instance, $current_post_id = null ) {
+		global $post_count;
+
+		if ( ! $instance['enable_loadmore'] || $post_count <= $instance['num'] ) {
+			return '';
+		}
+
+		// On the last page of the page whose query the list took over, nothing more to load.
+		if ( ! empty( $instance['inherit_query'] ) && (int) $instance['offset'] + (int) $instance['num'] > $post_count ) {
+			return '';
+		}
+
+		$ret = '<div class="' . __NAMESPACE__ . '-loadmore">';
+		if ( null !== $current_post_id ) {
+			$context = (int) $current_post_id;
+		} else {
+			$context = is_singular() ? get_the_ID() : 0;
+		}
+
+		wp_enqueue_script( 'jquery' );
+		add_action( 'wp_footer', __NAMESPACE__ . '\embed_loadmore_scripts', 100 );
+
+		$id = $this->list_id();
 
 		// Placeholder
 		$placeholder_text = $instance['loadmore_text'] !== '' ? $instance['loadmore_text'] : sprintf( esc_attr__( 'Load More (%s/%s)', 'category-posts' ), '%step%', '%all%');
@@ -524,7 +1271,20 @@ class Widget extends \WP_Widget {
 		$loading  = $instance['loading_text'] !== '' ? $instance['loading_text'] : esc_attr__( 'Loading...', 'category-posts' );
 		$scrollTo = isset( $instance['loadmore_scrollTo'] ) && $instance['loadmore_scrollTo'];
 
-		$ret .= '<button type="button" data-loading="' . esc_attr( $loading ) . '" data-id="' . esc_attr( $id ) .
+		// A list which took over the query of the page loads more of that query.
+		$inherited = '';
+		if ( ! empty( $instance['inherit_query'] ) ) {
+			global $wp_query;
+			$signed    = sign_inherited_query( (array) $wp_query->query );
+			$inherited = ' data-query="' . esc_attr( $signed['query'] ) . '" data-sig="' . esc_attr( $signed['sig'] ) . '"';
+		} elseif ( 'context' === $this->query_type( $instance ) && 0 === (int) $context ) {
+			// Without a current post the context is what the page is about, which
+			// the REST request of "load more" does not know.
+			$signed    = sign_inherited_query( $this->context_vars( 0 ), 'context' );
+			$inherited = ' data-query="' . esc_attr( $signed['query'] ) . '" data-sig="' . esc_attr( $signed['sig'] ) . '"';
+		}
+
+		$ret .= '<button type="button"' . $inherited . ' data-loading="' . esc_attr( $loading ) . '" data-id="' . esc_attr( $id ) .
 					'" data-start="' . esc_attr( $start ) . '" data-context="' . esc_attr( $context ) . '" data-number="' . esc_attr( $number ) . 
 					'" data-post-count="' . esc_attr( $post_count ) . '" data-placeholder="' . esc_attr( $placeholder_text ) . '" data-scrollto="' . esc_html( $scrollTo ) . '">' . 
 					esc_html( $loadmore_text ) .
@@ -1240,13 +2000,44 @@ class Widget extends \WP_Widget {
 		if ( 0 < $number ) {
 			$instance['num'] = $number;
 		}
-		$args = $this->queryArgs( $instance );
-		$cat_posts = new \WP_Query( $args );
+		if ( 'default' === $this->query_type( $instance ) ) {
+			// The query of the page: its pages are those of the page, /page/N/.
+			$cat_posts = $this->inherited_query( $instance, $start, $number );
+			if ( 0 === (int) $start ) {
+				$this->current_page = max( 1, (int) $cat_posts->get( 'paged' ) );
+				$this->total_pages  = (int) $cat_posts->max_num_pages;
+			}
+			if ( isset( $instance['enable_loadmore'] ) && $instance['enable_loadmore'] ) {
+				$post_count = (int) $cat_posts->found_posts;
+			}
+		} else {
+			if ( 'context' === $this->query_type( $instance ) ) {
+				$args = $this->apply_context_vars( $this->queryArgs( $this->context_query_instance( $instance ), $singular_id ), $this->context_vars( $singular_id ), $instance );
+			} else {
+				$args = $this->queryArgs( $instance, $singular_id );
+			}
 
-		if( isset( $instance['enable_loadmore'] ) && $instance['enable_loadmore'] ) {
-			$args['showposts'] = 0;
-			$args['nopaging'] = true;
-			$post_count = ( new \WP_Query( $args ) )->post_count; // May there is a better workflow to count the loadable items
+			// Pagination: the page comes from the list's own URL parameter. The offset
+			// is set explicitly, WP_Query ignores 'paged' as soon as there is one.
+			$paginate = ( 'pages' === pagination_type( $instance ) ) && 0 === (int) $start && 0 < (int) $instance['num'];
+			if ( $paginate ) {
+				$base_offset           = isset( $args['offset'] ) ? (int) $args['offset'] : 0;
+				$this->current_page    = $this->current_page();
+				$args['offset']        = $base_offset + ( $this->current_page - 1 ) * (int) $instance['num'];
+				$args['no_found_rows'] = false;
+			}
+
+			$cat_posts = new \WP_Query( $args );
+
+			if ( $paginate ) {
+				$this->total_pages = (int) ceil( max( 0, $cat_posts->found_posts - $base_offset ) / (int) $instance['num'] );
+			}
+
+			if ( isset( $instance['enable_loadmore'] ) && $instance['enable_loadmore'] ) {
+				$args['showposts'] = 0;
+				$args['nopaging']  = true;
+				$post_count        = ( new \WP_Query( $args ) )->post_count; // May there is a better workflow to count the loadable items
+			}
 		}
 
 		$current_post_id = null;
@@ -1317,7 +2108,7 @@ class Widget extends \WP_Widget {
 	<div class="cpwp_ident">
 		<?php echo $this->get_checkbox_block_html( $instance, 'hide_title', esc_html__( 'Hide title', 'category-posts' ), true ); ?>
 		<div class="categoryposts-data-panel-title-settings" <?php echo ( $hide_title ) ? 'style="display:none"' : ''; ?>>
-			<?php echo $this->get_text_input_block_html( $instance, 'title', esc_html__( 'Title', 'category-posts' ), '', true ); ?>
+			<?php echo $this->get_text_input_block_html( $instance, 'title', esc_html__( 'Title', 'category-posts' ), '', true, $this->archive_placeholder_menu_html() ); ?>
 			<?php echo $this->get_checkbox_block_html( $instance, 'title_link', esc_html__( 'Make block title link', 'category-posts' ), 0 !== $cat ); ?>
 			<?php echo $this->get_text_input_block_html( $instance, 'title_link_url', esc_html__( 'Title link URL', 'category-posts' ), '', 0 === $cat ); ?>
 			<?php echo $this->get_radio_buttons_block_html( $instance, 'title_level', array( 'Initial', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6' ), esc_html__( 'Heading Level', 'category-posts' ) . ":" .
@@ -1512,6 +2303,32 @@ class Widget extends \WP_Widget {
 	}
 
 	/**
+	 * The "+ Add Placeholder" button with its menu, as for the template, for
+	 * the placeholders of the page the list is on (archive_placeholders()).
+	 *
+	 * @return string HTML of the button and the menu.
+	 *
+	 * @since 5.1.3
+	 */
+	private function archive_placeholder_menu_html() {
+		$descriptions = array(
+			'archive_title' => __( 'Title of the archive the list is on, e.g. "Category: News"', 'category-posts' ),
+			'archive_name'  => __( 'The same without prefix, e.g. "News"', 'category-posts' ),
+		);
+
+		$ret = '<span class="cat-post-add_premade_templates ' . ( is_customize_preview() ? 'customizer' : 'admin-panel' ) . '">' .
+					'<button type="button" class="button cpwp-open-placholder-dropdown-menu"> + ' . esc_html__( 'Add Placeholder', 'category-posts' ) . '</button>' .
+					'<span class="cpwp-placeholder-dropdown-menu">' .
+						'<i class="cpwp-close-placeholder-dropdown-menu dashicons dashicons-no-alt"></i>';
+		foreach ( $descriptions as $value => $description ) {
+			$ret .= '<span data-value="' . esc_attr( $value ) . '" title="' . esc_attr( $description ) . '">%' . esc_html( $value ) . '%</span>';
+		}
+		$ret .= '</span></span>';
+
+		return $ret;
+	}
+
+	/**
 	 * Generate a form P element containing a text input
 	 *
 	 * @since 4.8
@@ -1521,16 +2338,17 @@ class Widget extends \WP_Widget {
 	 *                          Should be html escaped.
 	 * @param string $placeholder The placeholder to use in the input. should be attribute escaped.
 	 * @param bool   $visible   Indicates if the element should be visible when rendered.
+	 * @param string $after_label HTML after the label, like archive_placeholder_menu_html().
 	 *
 	 * @return string HTML a P element contaning the input, its label, class based on the key
 	 *                and style set to display:none if visibility is off.
 	 */
-	private function get_text_input_block_html( $instance, $key, $label, $placeholder, $visible ) {
+	private function get_text_input_block_html( $instance, $key, $label, $placeholder, $visible, $after_label = '' ) {
 
 		$value = isset( $instance[ $key ] ) ? $instance[ $key ] : '';
 
 		$ret = '<label for="' . $this->get_field_id( $key ) . "\">\n" .
-					$label . ":\n" .
+					$label . ":\n" . $after_label .
 					'<input placeholder="' . $placeholder . '" id="' . $this->get_field_id( $key ) . '" name="' . $this->get_field_name( $key ) . '" type="text" value="' . esc_attr( $value ) . '" autocomplete="off"/>' . "\n" .
 				"</label>\n";
 

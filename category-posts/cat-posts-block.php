@@ -69,6 +69,28 @@ function build_block_instance( $attributes ) {
 	$instance['template']               = isset( $attributes['template'] ) ? $attributes['template'] : "%title%\n\n%thumb%\n%excerpt%";
 	$instance['text_do_not_wrap_thumb'] = isset( $attributes['textDoNotWrapThumb'] ) ? $attributes['textDoNotWrapThumb'] : false;
 	$instance['enable_loadmore']        = isset( $attributes['enableLoadmore'] ) ? $attributes['enableLoadmore'] : false;
+	// "More posts" (none / load more / pagination) replaced the "Enable Load More"
+	// toggle of the block in 5.1.3. Blocks saved before have no choice, it follows
+	// the toggle then. enable_loadmore is kept in sync, the load more code reads it.
+	$instance['pagination_type']        = pagination_type(
+		array(
+			'pagination_type' => isset( $attributes['paginationType'] ) ? $attributes['paginationType'] : '',
+			'enable_loadmore' => $instance['enable_loadmore'],
+		)
+	);
+	$instance['enable_loadmore']        = ( 'loadmore' === $instance['pagination_type'] );
+	// "Query type": 'custom', 'default' takes over the query of the page (see
+	// Widget::inherited_query()), 'context' ("Matching") the category of the page
+	// (see Widget::context_vars()).
+	$query_type = isset( $attributes['queryType'] ) ? $attributes['queryType'] : '';
+	if ( ! in_array( $query_type, array( 'custom', 'default', 'context' ), true ) ) {
+		$query_type = 'custom';
+	}
+	$instance['query_type']             = $query_type;
+	$instance['inherit_query']          = ( 'default' === $query_type );
+	// "Match by" of "Query type: Matching", see Widget::context_fields(). Missing
+	// in blocks which never had the choice, the default holds then.
+	$instance['context_same']           = isset( $attributes['contextSame'] ) && is_array( $attributes['contextSame'] ) ? $attributes['contextSame'] : null;
 	$instance['loadmore_scrollTo']      = isset( $attributes['loadmoreScrollTo'] ) ? $attributes['loadmoreScrollTo'] : false;
 	$instance['loadmore_text']          = isset( $attributes['loadmoreText'] ) ? $attributes['loadmoreText'] : 'Load More (%step%/%all%)';
 	$instance['loading_text']           = isset( $attributes['loadingText'] ) ? $attributes['loadingText'] : 'Loading...';
@@ -79,7 +101,7 @@ function build_block_instance( $attributes ) {
 	$instance['no_match_handling']      = isset( $attributes['noMatchHandling'] ) ? $attributes['noMatchHandling'] : 'nothing';
 	$instance['no_match_text']          = isset( $attributes['noMatchText'] ) ? $attributes['noMatchText'] : '';
 	$instance['default_thunmbnail']     = isset( $attributes['defaultThunmbnail'] ) ? $attributes['defaultThunmbnail'] : 0;
-	$instance['ver']                    = isset( $attributes['ver'] ) ? $attributes['ver'] : '5.1.2';
+	$instance['ver']                    = isset( $attributes['ver'] ) ? $attributes['ver'] : '5.2.0';
 	$instance['context']                = CONTEXT_BLOCK;
 
 	return $instance;
@@ -168,15 +190,88 @@ function block_preview_config( $instance ) {
 }
 
 /**
+ * How deep the rendering currently is inside Post Template blocks, the entries
+ * of a Query Loop. Counted up before a Post Template renders its entries and
+ * down again once it is done, see the two filters below.
+ *
+ * @param int $change 1 or -1 to change the depth, 0 to just read it.
+ *
+ * @return int The depth.
+ */
+function post_template_depth( $change = 0 ) {
+	static $depth = 0;
+
+	$depth = max( 0, $depth + $change );
+	return $depth;
+}
+
+add_filter(
+	'render_block_data',
+	function ( $parsed_block ) {
+		if ( isset( $parsed_block['blockName'] ) && 'core/post-template' === $parsed_block['blockName'] ) {
+			post_template_depth( 1 );
+		}
+		return $parsed_block;
+	}
+);
+
+add_filter(
+	'render_block_core/post-template',
+	function ( $block_content ) {
+		post_template_depth( -1 );
+		return $block_content;
+	}
+);
+
+/**
+ * The post the block is shown for, the one "Exclude current post" leaves out.
+ *
+ * Inside a Query Loop it is the post of the loop entry, from the context. The
+ * context does not tell whether the block is inside a Query Loop: the Post
+ * Template hands its entries only 'postId' and 'postType', not the 'queryId'
+ * of the Query Loop, and outside a loop core fills 'postId' from the global
+ * $post, which on an archive page is just one of the archive's posts. So the
+ * Post Templates are counted while they render (post_template_depth()).
+ * Outside a loop only a single post page has a current post.
+ *
+ * The editor preview has no page, it takes the post being edited, or the post
+ * the template being edited stands for (Widget::preview_context()).
+ *
+ * @param \WP_Block|null $block  The block instance.
+ * @param Widget         $widget The widget the block is rendered with, with
+ *                               its preview context already set.
+ *
+ * @return int The post ID, 0 if there is none.
+ */
+function current_post_id_of_block( $block, $widget ) {
+	$context = ( $block instanceof \WP_Block ) ? $block->context : array();
+
+	if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read only, preview.
+		$post_id = isset( $_GET['cpwp_post_id'] ) ? absint( $_GET['cpwp_post_id'] ) : 0;
+		if ( 0 === $post_id && isset( $widget->preview_context['type'] ) && 'post' === $widget->preview_context['type'] ) {
+			$post_id = (int) $widget->preview_context['object']->ID;
+		}
+		return $post_id;
+	}
+
+	if ( isset( $context['postId'] ) && 0 < post_template_depth() ) {
+		return (int) $context['postId'];
+	}
+
+	return is_singular() ? (int) get_the_ID() : 0;
+}
+
+/**
  * Renders the `tiptip/category-posts-block` on server.
  *
- * @see WP_Widget_Archives
+ * @param array          $attributes The block attributes.
+ * @param string         $content    The block content, empty for this block.
+ * @param \WP_Block|null $block      The block instance, for its context.
  *
- * @param array $attributes The block attributes.
- *
- * @return string Returns the post content with archives added.
+ * @return string Returns the HTML of the block.
  */
-function render_category_posts_block( $attributes ) {
+function render_category_posts_block( $attributes, $content = '', $block = null ) {
 	global $attr, $before_title, $after_title;
 
 	$attr = $attributes;
@@ -190,11 +285,31 @@ function render_category_posts_block( $attributes ) {
 	store_block_loadmore_settings( $block_id, $attributes );
 	$widget->number = $block_id;
 
-
-	$current_post_id = '';
-	if ( is_singular() ) {
-		$current_post_id = get_the_ID();
+	// The preview has no page of its own. In the site editor it gets the slug of
+	// the template being edited, in the post editor the post being edited
+	// (src/edit.js), which stand in for the page the block is shown on.
+	// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read only, preview.
+	if ( defined( 'REST_REQUEST' ) && REST_REQUEST && ( ! empty( $_GET['cpwp_template_slug'] ) || ! empty( $_GET['cpwp_post_id'] ) ) ) {
+		$widget->preview_template_slug = isset( $_GET['cpwp_template_slug'] ) ? sanitize_text_field( wp_unslash( $_GET['cpwp_template_slug'] ) ) : '';
+		$widget->preview_context       = $widget->preview_context(
+			$widget->preview_template_slug,
+			isset( $_GET['cpwp_post_id'] ) ? absint( $_GET['cpwp_post_id'] ) : 0
+		);
 	}
+	// phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+	// With the query of the page taken over, a page holds as many posts as the
+	// page does, and the list starts where the page starts, for "load more".
+	if ( $instance['inherit_query'] ) {
+		$per_page = (int) get_query_var( 'posts_per_page' );
+		if ( $per_page < 1 || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+			$per_page = max( 1, (int) get_option( 'posts_per_page' ) );
+		}
+		$instance['num']    = $per_page;
+		$instance['offset'] = 1 + ( max( 1, (int) get_query_var( 'paged' ) ) - 1 ) * $per_page;
+	}
+
+	$current_post_id = current_post_id_of_block( $block, $widget );
 
 	// On the front end the block is rendered while the 'the_content' filter runs, and
 	// wp_get_loading_optimization_attributes() skips images built inside such a content
@@ -211,8 +326,18 @@ function render_category_posts_block( $attributes ) {
 		add_filter( 'pre_wp_get_loading_optimization_attributes', '__return_empty_array' );
 	}
 
+	// The loop of the list moves the global post. Put back the one before, not
+	// that of the main query (wp_reset_postdata()): inside a Query Loop it is the
+	// post of the loop entry, which the blocks after this one rely on.
+	$previous_post = isset( $GLOBALS['post'] ) ? $GLOBALS['post'] : null;
+
 	$items = $widget->get_elements_HTML( $instance, $current_post_id, 0, 0 );
 	$ret   = '';
+
+	$GLOBALS['post'] = $previous_post; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restoring it.
+	if ( $previous_post instanceof \WP_Post ) {
+		setup_postdata( $previous_post );
+	}
 
 	if ( $preview ) {
 		remove_filter( 'pre_wp_get_loading_optimization_attributes', '__return_empty_array' );
@@ -227,9 +352,11 @@ function render_category_posts_block( $attributes ) {
 
 		$ret .= '<ul>' . implode( $items ) . '</ul>';
 
-		// Load more only if we think we have more items.
-		if ( count( $items ) === (int) $instance['num'] ) {
-			$ret .= $widget->loadMoreHTML( $instance );
+		if ( 'pages' === $instance['pagination_type'] ) {
+			$ret .= $widget->paginationHTML( $instance );
+		} elseif ( count( $items ) === (int) $instance['num'] ) {
+			// Load more only if we think we have more items.
+			$ret .= $widget->loadMoreHTML( $instance, $current_post_id );
 		}
 
 		$ret .= $widget->footerHTML( $instance );
@@ -307,8 +434,12 @@ function render_category_posts_block( $attributes ) {
 		)
 	);
 
-	return ( '' !== $css ? '<style>' . $css . '</style>' : '' ) .
-		'<div ' . $wrapper_attributes . '>' . $ret . '</div>';
+	// The style island goes inside the wrapper: core adds some classes to the
+	// first tag of a block's markup (e.g. 'wp-elements-…' for the link color),
+	// which has to be the wrapper.
+	return '<div ' . $wrapper_attributes . '>' .
+		( '' !== $css ? '<style>' . $css . '</style>' : '' ) .
+		$ret . '</div>';
 }
 
 /**
@@ -336,11 +467,36 @@ function category_posts_block_init() {
 	);
 	wp_set_script_translations( 'tiptip-category-posts-block-editor', 'category-posts' );
 
-	register_block_type_from_metadata(
+	$block_type = register_block_type_from_metadata(
 		__DIR__,
 		array(
 			'render_callback' => __NAMESPACE__ . '\render_category_posts_block',
 		)
 	);
+
+	// src/editor-features.js reads it while the script loads, in registerBlockType().
+	if ( $block_type && ! empty( $block_type->editor_script_handles ) ) {
+		wp_add_inline_script(
+			$block_type->editor_script_handles[0],
+			'window.cpwpBlockEditor = ' . wp_json_encode( array( 'hasContentTab' => editor_has_content_tab() ) ) . ';',
+			'before'
+		);
+	}
+}
+
+/**
+ * Whether the block editor has the "Content" tab in the block sidebar, which a
+ * block fills through <InspectorControls group="content">.
+ *
+ * WordPress has it since 7.0, the Gutenberg plugin since 22.4. Before, the
+ * editor does not know the group and shows nothing of what is put into it, so
+ * src/edit.js keeps the old arrangement there. The editor itself does not tell
+ * which groups it knows, hence the versions.
+ *
+ * @return bool
+ */
+function editor_has_content_tab() {
+	return version_compare( get_bloginfo( 'version' ), '7.0-alpha', '>=' )
+		|| ( defined( 'GUTENBERG_VERSION' ) && version_compare( GUTENBERG_VERSION, '22.4', '>=' ) );
 }
 add_action( 'init', __NAMESPACE__ . '\category_posts_block_init' );
