@@ -3,8 +3,8 @@ Contributors: mark-k, kometschuh, mkrdip
 Donate link: https://wordpress.org/support/plugin/category-posts/reviews/
 Tags: recent posts, latest posts, post list, post thumbnails, load more
 Requires at least: 6.6
-Tested up to: 7.1
-Stable tag: 5.2.0
+Tested up to: 7.2
+Stable tag: 5.3.0
 Requires PHP: 7.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -51,7 +51,6 @@ A premium version of that free block available at [tiptoppress.com](https://tipt
 * Filter by post status: Published, scheduled, private
 * Add option for post offset (use two or more blocks after another)
 * Show the archive title as the block title
-* "Edit template" links in the category and post lists
 * Item Title heading level buttons
 * Option to hide posts which have no thumbnail
 * Set a default thumbnail
@@ -108,14 +107,17 @@ Is 'All categories' selected in the Filter panel: Use the text field 'Title link
 
 == Screenshots ==
 1. Front end of the block with SVG font-icon support for post formats, hover effects and post tags.
-2. Block behaviour settings for each user.
-3. The Template text-area with the placeholder buttons to arrange the post details.
-4. The Category Posts block in the editor: Template, item title heading level and excerpt settings.
-5. The Category Posts block in the editor: filter by category, status, date range, sort order and offset.
-6. The Category Posts block used in the Site Editor.
+2. The Template text-area with the placeholder buttons to arrange the post details.
+3. The Category Posts block in the editor: Template, item title heading level and excerpt settings.
+4. The Category Posts block in the editor: filter by query type, category, status, date range, sort order and offset.
+5. The Category Posts block used in the Site Editor, with the query type "Matching".
 
 == Changelog ==
 [Read more on our blog ...](https://tiptoppress.com/blog/)
+
+= 5.3.0 - December 1st 2026 =
+* Styles per placeholder, picked by a click in the preview
+* Image ratio dialog
 
 = 5.2.0 - November 10th 2026 =
 * Pagination
@@ -124,7 +126,6 @@ Is 'All categories' selected in the Filter panel: Use the text field 'Title link
 * Transform a Query Loop block into this block
 * Block supports for color, spacing, typography and border
 * "Content" tab in the block sidebar (WordPress 7.0+)
-* "Edit template" links in the category and post lists
 * Bugfixes
 
 = 5.1.2 - October 19th 2026 =

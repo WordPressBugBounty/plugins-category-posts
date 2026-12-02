@@ -8,6 +8,10 @@
 	"usesContext": [ "templateSlug", "postId", "queryId" ],
 	"textdomain": "category-posts",
 	"attributes": {
+		"placeholderStyles": {
+			"type": "object",
+			"default": {}
+		},
 		"title": {
 			"type": "string",
 			"default": "Category Posts"
@@ -107,6 +111,14 @@
 		"thumbH": {
 			"type": "integer",
 			"default": 150
+		},
+		"imageSize": {
+			"type": "string",
+			"default": ""
+		},
+		"aspectRatio": {
+			"type": "string",
+			"default": ""
 		},
 		"thumbHover": {
 			"type": "string",
@@ -245,7 +257,7 @@
 		},
 		"ver": {
 			"type": "string",
-			"default": "5.2.0"
+			"default": "5.3.0"
 		},
 		"instanceId": {
 			"type": "number"
@@ -257,43 +269,7 @@
 	},
 	"supports": {
 		"align": true,
-		"html": false,
-		"color": {
-			"gradients": true,
-			"link": true,
-			"__experimentalDefaultControls": {
-				"background": true,
-				"text": true,
-				"link": true
-			}
-		},
-		"spacing": {
-			"margin": true,
-			"padding": true,
-			"__experimentalDefaultControls": {
-				"margin": false,
-				"padding": false
-			}
-		},
-		"typography": {
-			"fontSize": true,
-			"lineHeight": true,
-			"__experimentalFontFamily": true,
-			"__experimentalFontWeight": true,
-			"__experimentalFontStyle": true,
-			"__experimentalTextTransform": true,
-			"__experimentalTextDecoration": true,
-			"__experimentalLetterSpacing": true,
-			"__experimentalDefaultControls": {
-				"fontSize": true
-			}
-		},
-		"__experimentalBorder": {
-			"radius": true,
-			"color": true,
-			"width": true,
-			"style": true
-		}
+		"html": false
 	},
 	"editorScript": "file:./build/index.js",
 	"editorStyle": [

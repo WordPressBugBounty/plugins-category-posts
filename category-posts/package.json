@@ -1,6 +1,6 @@
 {
 	"name": "category-posts-block",
-	"version": "5.1.1",
+	"version": "5.3.0",
 	"description": "Shows a list of recent posts from a category - with thumbnails, excerpt and a load more button.",
 	"author": "kometschuh",
 	"license": "GPL-2.0-or-later",
@@ -17,7 +17,8 @@
 	"dependencies": {
 		"@wordpress/block-editor": "^17.1.0",
 		"@wordpress/blocks": "^16.0.0",
-		"@wordpress/i18n": "^6.28.0"
+		"@wordpress/i18n": "^6.28.0",
+		"react-image-crop": "11.1.2"
 	},
 	"devDependencies": {
 		"@wordpress/scripts": "^35.0.0"
