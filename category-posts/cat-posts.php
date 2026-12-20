@@ -12,7 +12,7 @@ Plugin Name: Category Posts Block
 Plugin URI: https://wordpress.org/plugins/category-posts/
 Description: Shows a list of recent posts from a category - with thumbnails, excerpt and a load more button.
 Author: TipTopPress
-Version: 5.3.1
+Version: 5.3.2
 Author URI: https://tiptoppress.com
 Text Domain: category-posts
 Domain Path: /languages
@@ -25,7 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-const VERSION        	= '5.3.1';
+const VERSION        	= '5.3.2';
 const DOC_URL        	= 'https://tiptoppress.com/category-posts-widget/documentation/';
 const PRO_URL        	= 'https://demo.tiptoppress.com/';
 const SUPPORT_URL    	= 'https://wordpress.org/support/plugin/category-posts/';
@@ -215,41 +215,48 @@ function embed_front_end_scripts() {
  * @param string $hook the name of the admin hook for which the function was triggered.
  */
 function admin_scripts( $hook ) {
-
 	if ( 'widgets.php' === $hook || 'post.php' === $hook ) { // enqueue only for widget admin and customizer. (add if post.php: fix make widget SiteOrigin Page Builder plugin, GH issue #181).
-
-		/*
-		 * Add script to control admin UX.
-		 */
-
-		// Use unminified version of JS when debuging, and minified when not.
-		$suffix = 'min.js';
-		if ( defined( 'WP_DEBUG' ) && WP_DEBUG === true ) {
-			$suffix = 'js';
-		}
-		wp_register_script( 'category-posts-widget-admin-js', plugins_url( 'js/admin/category-posts-widget.' . $suffix, __FILE__ ), array( 'jquery' ), VERSION, true );
-		wp_enqueue_script( 'category-posts-widget-admin-js' );
-
-		$js_data = array( 'accordion' => false );
-		$meta = get_user_meta( get_current_user_id(), __NAMESPACE__, true );
-		if ( is_array( $meta ) && isset( $meta['panels'] ) ) {
-			$js_data['accordion'] = true;
-		}
-		$js_data['template_tags'] = get_template_tags();
-		$js_data[ __NAMESPACE__ ] = $js_data; // To make accessing the data in JS easier to understand.
-
-		wp_localize_script( 'category-posts-widget-admin-js', 'tiptoppress', $js_data );
-		wp_enqueue_media();
-		wp_localize_script(
-			'category-posts-widget-admin-js',
-			'cwp_default_thumb_selection',
-			array(
-				'frame_title'  => __( 'Select a default thumbnail', 'category-posts' ),
-				'button_title' => __( 'Select', 'category-posts' ),
-				'none'         => __( 'None', 'category-posts' ),
-			)
-		);
+		enqueue_admin_scripts();
 	}
+}
+
+/**
+ * Enqueue the script which controls the widget form.
+ *
+ * Used for the widgets page, the customizer, SiteOrigin (post.php) and the Elementor editor.
+ */
+function enqueue_admin_scripts() {
+	/*
+	 * Add script to control admin UX.
+	 */
+
+	// Use unminified version of JS when debuging, and minified when not.
+	$suffix = 'min.js';
+	if ( defined( 'WP_DEBUG' ) && WP_DEBUG === true ) {
+		$suffix = 'js';
+	}
+	wp_register_script( 'category-posts-widget-admin-js', plugins_url( 'js/admin/category-posts-widget.' . $suffix, __FILE__ ), array( 'jquery' ), VERSION, true );
+	wp_enqueue_script( 'category-posts-widget-admin-js' );
+
+	$js_data = array( 'accordion' => false );
+	$meta = get_user_meta( get_current_user_id(), __NAMESPACE__, true );
+	if ( is_array( $meta ) && isset( $meta['panels'] ) ) {
+		$js_data['accordion'] = true;
+	}
+	$js_data['template_tags'] = get_template_tags();
+	$js_data[ __NAMESPACE__ ] = $js_data; // To make accessing the data in JS easier to understand.
+
+	wp_localize_script( 'category-posts-widget-admin-js', 'tiptoppress', $js_data );
+	wp_enqueue_media();
+	wp_localize_script(
+		'category-posts-widget-admin-js',
+		'cwp_default_thumb_selection',
+		array(
+			'frame_title'  => __( 'Select a default thumbnail', 'category-posts' ),
+			'button_title' => __( 'Select', 'category-posts' ),
+			'none'         => __( 'None', 'category-posts' ),
+		)
+	);
 }
 
 add_action( 'admin_enqueue_scripts', __NAMESPACE__ . '\admin_scripts' ); // "called on widgets.php and costumizer since 3.9.
@@ -280,6 +287,104 @@ add_action( 'admin_print_styles-widgets.php', __NAMESPACE__ . '\admin_styles' );
 
 // fix make widget SiteOrigin Page Builder plugin, GH issue #181.
 add_action( 'siteorigin_panel_enqueue_admin_scripts', __NAMESPACE__ . '\admin_styles' );
+
+/**
+ * Enqueue the widget form script in the Elementor editor.
+ *
+ * Elementor shows the widget form in its own editor page, which does not fire
+ * admin_enqueue_scripts and does not trigger widget-added when the form is loaded.
+ */
+function elementor_editor_scripts() {
+	enqueue_admin_scripts();
+	wp_add_inline_script( 'category-posts-widget-admin-js', elementor_form_loaded_script() );
+}
+
+add_action( 'elementor/editor/after_enqueue_scripts', __NAMESPACE__ . '\elementor_editor_scripts' );
+add_action( 'elementor/editor/after_enqueue_styles', __NAMESPACE__ . '\admin_styles' );
+
+/**
+ * JS which triggers widget-added, when Elementor has loaded the widget form,
+ * so that the handlers of the widgets page set up the form.
+ *
+ * @return string The JS code.
+ */
+function elementor_form_loaded_script() {
+	$hook = 'panel/widgets/wp-widget-' . WIDGET_BASE_ID . '/controls/wp_widget/loaded';
+	return '(function () {
+	function formLoaded( view ) {
+		jQuery( document ).trigger( "widget-added", [ view.ui.form ] );
+	}
+	function register() {
+		elementor.hooks.addAction( ' . wp_json_encode( $hook, JSON_UNESCAPED_SLASHES ) . ', formLoaded );
+	}
+	if ( window.elementor && window.elementor.hooks ) {
+		register();
+	} else {
+		jQuery( window ).on( "elementor:init", register );
+	}
+})();';
+}
+
+/**
+ * Whether the current request is the top level UI of the Beaver Builder editor.
+ *
+ * Beaver Builder shows the settings forms there, outside of the iframe with the
+ * page, and loads only the scripts enqueued on fl_builder_ui_enqueue_scripts.
+ *
+ * @return bool
+ */
+function is_beaver_builder_ui() {
+	return class_exists( 'FLBuilderUIIFrame' ) && \FLBuilderUIIFrame::is_ui_request();
+}
+
+/**
+ * Enqueue the widget form scripts in the Beaver Builder editor.
+ */
+function beaver_builder_ui_scripts() {
+	enqueue_admin_scripts();
+	wp_add_inline_script( 'category-posts-widget-admin-js', beaver_form_opened_script() );
+}
+add_action( 'fl_builder_ui_enqueue_scripts', __NAMESPACE__ . '\beaver_builder_ui_scripts' );
+
+/**
+ * Add the widget form styles in the Beaver Builder editor.
+ */
+function beaver_builder_ui_styles() {
+	if ( is_beaver_builder_ui() ) {
+		admin_styles();
+	}
+}
+add_action( 'wp_enqueue_scripts', __NAMESPACE__ . '\beaver_builder_ui_styles' );
+
+/**
+ * JS which triggers widget-added, when Beaver Builder has shown the widget form,
+ * so that the handlers of the widgets page set up the form. Beaver Builder has no
+ * event for it in the window of the form, so watch the document for the form.
+ *
+ * @return string The JS code.
+ */
+function beaver_form_opened_script() {
+	return '(function () {
+	function init( root ) {
+		jQuery( root ).find( ".category-widget-cont" ).addBack( ".category-widget-cont" ).each( function () {
+			if ( this.hasAttribute( "data-form-ready" ) ) {
+				return;
+			}
+			this.setAttribute( "data-form-ready", "1" );
+			jQuery( document ).trigger( "widget-added", [ jQuery( this ).parent() ] );
+		} );
+	}
+	new MutationObserver( function ( mutations ) {
+		mutations.forEach( function ( mutation ) {
+			mutation.addedNodes.forEach( function ( node ) {
+				if ( 1 === node.nodeType ) {
+					init( node );
+				}
+			} );
+		} );
+	} ).observe( document.body, { childList: true, subtree: true } );
+})();';
+}
 
 /**
  *  Get the tags which might be used in the template.
@@ -747,7 +852,7 @@ function shortcode_names( $shortcode_name, $content ) {
 
 	$names = array();
 
-	$regex_pattern = get_shortcode_regex();
+	$regex_pattern = get_shortcode_regex( array( SHORTCODE_NAME ) ); // only ours, so it is found nested in other shortcodes as page builders use them.
 	if ( preg_match_all( '/' . $regex_pattern . '/s', $content, $matches ) ) {
 		foreach ( $matches[2] as $k => $shortcode ) {
 			if ( SHORTCODE_NAME === $shortcode ) {

@@ -341,50 +341,22 @@ var cwp_namespace = {
         return false;
     },
 
-    openAddPlaceholder: function(elem) {
-
-        var _that = jQuery(elem);
-
-        _that.closest('.cat-post-add_premade_templates').find('.cpwp-placeholder-dropdown-menu').toggle();
-
-        _that.closest('.cat-post-add_premade_templates').find('.cpwp-placeholder-dropdown-menu span').off('click').on('click', function() {
-            var text = jQuery(this).data('value');
-            switch (text) {
-                case 'NewLine':
-                    text = '\n';
-                    break;
-                case 'EmptyLine':
-                    text = '\n\n';
-                    break;
-                default:
-                    text = '%' + text + '%';
-                    break;
-            }
-            var _div = this.parentElement.parentElement.parentElement;
-            var textarea = jQuery(_div).find('textarea, input[type="text"]').first();
-            var textareaPos = textarea[0].selectionStart;
-            var textareaTxt = textarea.val();
-            textarea.val(textareaTxt.substring(0, textareaPos) + text + textareaTxt.substring(textareaPos));
-
-            textarea[0].selectionStart = textareaPos + text.length;
-            textarea[0].selectionEnd = textareaPos + text.length;
-            textarea.focus();
-            textarea.trigger('input', 'change');
-
-            //_that.closest( '.cat-post-add_premade_templates' ).find( '.cpwp-placeholder-dropdown-menu' ).hide();
-        });
-
-        _that.closest('.cat-post-add_premade_templates').find('.cpwp-placeholder-dropdown-menu').on('mouseenter', function() {
-            jQuery(this).addClass('cpw-doNotClose');
-        });
-        _that.closest('.cat-post-add_premade_templates').find('.cpwp-placeholder-dropdown-menu').on('mouseleave', function() {
-            jQuery(this).removeClass('cpw-doNotClose');
-        });
-
-        _that.closest('.cat-post-add_premade_templates').find('.cpwp-close-placeholder-dropdown-menu').off('click').on('click', function() {
-            _that.closest('.cat-post-add_premade_templates').find('.cpwp-placeholder-dropdown-menu').toggle();
-        });
-
+    insertPlaceholder: function(elem) { // a chip below a field inserts its placeholder at the cursor
+        var field = jQuery(elem).closest('p').find('textarea, input[type="text"]').first();
+        if (!field.length) {
+            return false;
+        }
+        var text = jQuery(elem).attr('data-insert');
+        var value = field.val();
+        var start = field[0].selectionStart;
+        var end = field[0].selectionEnd;
+        if (typeof start !== 'number') {
+            start = end = value.length;
+        }
+        field.val(value.substring(0, start) + text + value.substring(end));
+        field[0].selectionStart = field[0].selectionEnd = start + text.length;
+        field.focus();
+        field.trigger('input').trigger('change');
         return false;
     },
 
@@ -411,6 +383,12 @@ var cwp_namespace = {
 jQuery(document).ready(function() {
 
     var class_namespace = '.category-widget-cont';
+
+    // placeholder chips, bound once on the document, the forms come and go
+    jQuery(document).on('click', class_namespace + ' .cpwp-placeholder-chip', function(event) {
+        event.preventDefault();
+        cwp_namespace.insertPlaceholder(this);
+    });
 
     jQuery('.category-widget-cont h4').on('click', function() { // for widgets page
         cwp_namespace.autoCloseOpenPanels(this);
@@ -516,17 +494,8 @@ jQuery(document).ready(function() {
             cwp_namespace.toggleButtonTextHelp(this, event);
         });
 
-        jQuery(class_namespace + ' .cpwp-open-placholder-dropdown-menu').off('click').on('click', function() { // open drop down and add placeholder
-            cwp_namespace.openAddPlaceholder(this);
-        });
 
-        jQuery(document).on('onfocusout, blur', class_namespace + ' .cpwp-open-placholder-dropdown-menu,' + class_namespace + ' .categoryPosts-template textarea', function() { // close drop down placeholder, if not used
-            jQuery(this).closest(class_namespace + ' .categoryPosts-template').parent().find('.cpwp-placeholder-dropdown-menu').not('.cpw-doNotClose').hide();
-        });
 
-        jQuery(document).on('click', class_namespace + ' .categoryPosts-template textarea', function() { // close drop down placeholder, if textarea is clicked
-            jQuery(this).closest(class_namespace + ' .categoryPosts-template').parent().find('.cpwp-placeholder-dropdown-menu').not('.cpw-doNotClose').hide();
-        });
 
         jQuery(document).on('mousedown', class_namespace + ' .categoryPosts-template textarea', function() { // help to select the placeholder
             var _that = this;

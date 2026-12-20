@@ -75,27 +75,76 @@
     width: 100%;
 }
 
-.category-widget-cont input[type=radio] {
-    width: 26px;
+/*
+ * Heading level buttons. Self-contained, they must look the same on the widgets
+ * page, in the customizer and in page builder editors like Elementor, which all
+ * style radio inputs and .button differently.
+ */
+.category-widget-cont .cpwp-radio-buttons {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 2px;
+    max-width: 100%;
 }
 
-.category-widget-cont input[type=radio].Initial,
-.category-widget-cont input[type=radio].Inline {
+.category-widget-cont .cpwp-radio-buttons input[type=radio] {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-block;
+    flex: none;
+    width: 24px;
+    min-width: 0;
+    height: 26px;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 1px solid #2271b1;
+    border-radius: 3px;
+    background: #f6f7f7;
+    box-shadow: none;
+    color: #2271b1;
+    font-size: 11px;
+    line-height: 24px;
+    text-align: center;
+    vertical-align: middle;
+    cursor: pointer;
+}
+
+.category-widget-cont .cpwp-radio-buttons input[type=radio].Initial,
+.category-widget-cont .cpwp-radio-buttons input[type=radio].Inline {
     width: 40px;
 }
 
-.category-widget-cont input[type="radio"]:before {
+.category-widget-cont .cpwp-radio-buttons input[type=radio]::before {
     content: attr(value);
-    float: left;
-    line-height: 1.7;
-    height: calc(100% - 4px);
-    margin: 2px;
-    width: calc(100% - 4px);
+    display: block;
+    float: none;
+    width: auto;
+    height: auto;
+    margin: 0;
+    border-radius: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    line-height: 24px;
+    text-align: center;
 }
 
-.category-widget-cont input[type=radio]:checked::before {
-    color: white;
-    border-radius: 5%;
+.category-widget-cont .cpwp-radio-buttons input[type=radio]:hover {
+    background: #f0f0f1;
+    color: #0a4b78;
+}
+
+.category-widget-cont .cpwp-radio-buttons input[type=radio]:checked {
+    background: #2271b1;
+    color: #fff;
+}
+
+.category-widget-cont .cpwp-radio-buttons input[type=radio]:focus {
+    outline: none;
+    box-shadow: 0 0 0 1px #fff, 0 0 0 3px #2271b1;
 }
 
 .category-widget-cont [data-panel="title"]+div p {
@@ -223,59 +272,49 @@
 }
 
 
-/* placeholder dropdown */
-
-.cat-post-add_premade_templates {
-    position: relative;
+/*
+ * Placeholder chips below a field, a click inserts the placeholder at the cursor,
+ * as in the block. Self-contained like the heading level buttons.
+ */
+.category-widget-cont .cpwp-placeholder-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 6px 0 0;
 }
 
-.cat-post-add_premade_templates>button {
-    float: right;
-}
-
-.cat-post-add_premade_templates>.cpwp-placeholder-dropdown-menu {
-    display: none;
-}
-
-.cat-post-add_premade_templates>.cpwp-placeholder-dropdown-menu {
-    position: absolute;
-    right: 0;
-    top: 0;
-    z-index: 1000;
-    background-color: #fff;
-    padding: 15px 0;
-    border-radius: .25rem;
-    border: 1px solid rgba(0, 0, 0, .15);
+.category-widget-cont .cpwp-placeholder-chips .cpwp-placeholder-chip {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
+    width: auto;
+    height: 24px;
+    min-height: 0;
+    margin: 0;
+    padding: 0 8px;
+    border: 1px solid #c3c4c7;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: none;
+    color: #1e1e1e;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    line-height: 22px;
     white-space: nowrap;
-}
-
-.cat-post-add_premade_templates.customizer>.cpwp-placeholder-dropdown-menu {
-    transform: translate3d(56px, -277px, 0px);
-}
-
-.cat-post-add_premade_templates.admin-panel>.cpwp-placeholder-dropdown-menu {
-    transform: translate3d(322px, -4px, 0px);
-}
-
-.cpwp-placeholder-dropdown-menu>span {
-    display: block;
-    padding: 4px 24px;
-}
-
-.cpwp-placeholder-dropdown-menu>span:hover {
-    background-color: #f8f9fa;
     cursor: pointer;
 }
 
-.cpwp-placeholder-dropdown-menu .cpwp-close-placeholder-dropdown-menu {
-    font-size: 16px;
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: auto;
-    height: auto;
+.category-widget-cont .cpwp-placeholder-chips .cpwp-placeholder-chip.is-meta {
+    font-family: inherit;
+    color: #757575;
 }
 
-.cpwp-placeholder-dropdown-menu .cpwp-close-placeholder-dropdown-menu:hover {
-    background-color: #f8f9fa;
+.category-widget-cont .cpwp-placeholder-chips .cpwp-placeholder-chip:hover {
+    border-color: #2271b1;
+    color: #2271b1;
+}
+
+.category-widget-cont .cpwp-placeholder-chips .cpwp-placeholder-chip:focus {
+    outline: none;
+    box-shadow: 0 0 0 1px #fff, 0 0 0 3px #2271b1;
 }

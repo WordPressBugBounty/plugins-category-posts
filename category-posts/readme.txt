@@ -4,7 +4,7 @@ Donate link: https://wordpress.org/support/plugin/category-posts/reviews/
 Tags: recent posts, latest posts, post list, post thumbnails, load more
 Requires at least: 6.6
 Tested up to: 7.2
-Stable tag: 5.3.1
+Stable tag: 5.3.2
 Requires PHP: 7.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -28,6 +28,7 @@ A premium version of that free block available at [tiptoppress.com](https://tipt
 * Full background images
 * Shortcode support in the Template
 * Pagination with own link texts and number of links
+* Adjacent navigation: links to the previous and next term, date, author or post
 * All free features
 * E-Mail support
 
@@ -35,6 +36,7 @@ More examples on the [demo pages](https://demo.tiptoppress.com/).
 
 = Features =
 * Block for the block editor and Site Editor.
+* Works in page builders: Elementor, Beaver Builder, SiteOrigin, WPBakery and Divi
 * Query types "Default", "Matching" and "Custom"
 * [Template](https://tiptoppress.com/template-arrange-post-details/) to arrange the post details.
 * Template with placeholders, text, HTML and icons
@@ -81,6 +83,9 @@ Automatic installation is the easiest option as WordPress handles the file trans
 4. Add the "Category Posts Block" to a post, page or template in the editor.
 
 == Frequently Asked Questions ==
+= Does it work with Elementor and other page builders? =
+Yes. In Elementor, Beaver Builder and SiteOrigin add it as a WordPress widget. In WPBakery and Divi use the shortcode `[catposts]`.
+
 = Template and placeholders =
 The Template arranges the [post details](https://tiptoppress.com/category-posts-widget/documentation/#Post_details) as placeholders, e.g. %title%, %thumb% or %excerpt%. Plain text, HTML and SVG icons work as well. [How it works and examples](https://tiptoppress.com/template-arrange-post-details/).
 
@@ -107,6 +112,12 @@ Enable "Link the title" in the "Title" panel. With one category selected the tit
 
 == Changelog ==
 [Read more on our blog ...](https://tiptoppress.com/blog/)
+
+= 5.3.2 - December 20th 2026 =
+* Widget UI: Placeholders as chips below the field
+* Bugfix: Missing CSS and duplicate ids in page builders (Elementor, Beaver Builder, SiteOrigin).
+* Bugfix: `[catposts]` nested in other shortcodes (WPBakery, Divi)
+* Bugfix: Widget form in the Elementor and Beaver Builder editors
 
 = 5.3.1 - December 7th 2026 =
 * Bugfix: Orphaned sidebar entries

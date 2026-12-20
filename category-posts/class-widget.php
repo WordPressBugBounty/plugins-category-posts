@@ -1883,6 +1883,27 @@ class Widget extends \WP_Widget {
 
 		$this->instance = $instance;
 
+		// Page builders render the widget outside of any sidebar and without a number
+		// of its own, Elementor passes the placeholder 'REPLACE_TO_ID' instead. Such a
+		// widget is unknown to register_virtual_widgets(), so wp_head() printed no CSS
+		// for it, and all of them shared the same id. Give each one an id of its own for
+		// this request and print its CSS together with its markup.
+		//
+		// A sidebar calls the widget with its own id as widget_id. Beaver Builder calls
+		// the_widget(), which sets the number -1, SiteOrigin calls the shared widget
+		// object, which still has the number of the last sidebar widget or none at all.
+		// Both pass a widget_id of their own.
+		$original_number = $this->number;
+		$inline_css      = false;
+		$no_number       = is_string( $this->number ) && '' !== $this->number && ! is_numeric( $this->number );
+		$foreign_id      = isset( $args['widget_id'] ) && $args['widget_id'] !== $this->id;
+		if ( CONTEXT_WIDGET === $instance['context'] && empty( $instance['is_shortcode'] ) && ( $no_number || $foreign_id ) ) {
+			static $inline_count = 0;
+			++$inline_count;
+			$this->number = 'inline-' . $inline_count;
+			$inline_css   = true;
+		}
+
 		$current_post_id = '';
 		if ( is_singular() ) {
 			$current_post_id = get_the_ID();
@@ -1892,6 +1913,20 @@ class Widget extends \WP_Widget {
 
 		if ( ( 'nothing' === $instance['no_match_handling'] ) || ! empty( $items ) ) {
 			echo $before_widget; // Xss ok. This is how widget actually expected to behave.
+
+			if ( $inline_css ) {
+				$virtual = new Virtual_Widget( WIDGET_BASE_ID . '-' . $this->number, WIDGET_BASE_ID, $instance );
+				$rules   = array();
+				$virtual->getCSSRules( CONTEXT_WIDGET, $rules );
+				unset( $virtual );
+				$css = '';
+				foreach ( $rules as $group ) {
+					$css .= implode( "\n", $group ) . "\n";
+				}
+				if ( '' !== trim( $css ) ) {
+					echo '<style>' . $css . '</style>'; // Xss ok. raw css output, can not be html escaped.
+				}
+			}
 
 			echo $this->titleHTML( $before_title, $after_title, $instance );
 
@@ -1941,7 +1976,7 @@ class Widget extends \WP_Widget {
 			$number = $this->number;
 			// a temporary hack to handle difference in the number in a true widget
 			// and the number format expected at the rest of the places.
-			if ( is_numeric( $number ) ) {
+			if ( is_numeric( $number ) || $inline_css ) {
 				$number = WIDGET_BASE_ID . '-' . $number;
 			}
 			if ( ! ( isset( $instance['is_shortcode'] ) && $instance['is_shortcode'] ) ) { // the internal id is needed only for widgets.
@@ -1966,6 +2001,8 @@ class Widget extends \WP_Widget {
 			echo $this->footerHTML( $instance );
 			echo $after_widget; // Xss ok. This is how widget actually expected to behave.
 		}
+
+		$this->number = $original_number;
 	}
 
 	/**
@@ -2112,7 +2149,7 @@ class Widget extends \WP_Widget {
 	<div class="cpwp_ident">
 		<?php echo $this->get_checkbox_block_html( $instance, 'hide_title', esc_html__( 'Hide title', 'category-posts' ), true ); ?>
 		<div class="categoryposts-data-panel-title-settings" <?php echo ( $hide_title ) ? 'style="display:none"' : ''; ?>>
-			<?php echo $this->get_text_input_block_html( $instance, 'title', esc_html__( 'Title', 'category-posts' ), '', true, $this->archive_placeholder_menu_html() ); ?>
+			<?php echo $this->get_text_input_block_html( $instance, 'title', esc_html__( 'Title', 'category-posts' ), '', true, '', $this->archive_placeholder_chips_html() ); ?>
 			<?php echo $this->get_checkbox_block_html( $instance, 'title_link', esc_html__( 'Make block title link', 'category-posts' ), 0 !== $cat ); ?>
 			<?php echo $this->get_text_input_block_html( $instance, 'title_link_url', esc_html__( 'Title link URL', 'category-posts' ), '', 0 === $cat ); ?>
 			<?php echo $this->get_radio_buttons_block_html( $instance, 'title_level', array( 'Initial', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6' ), esc_html__( 'Heading Level', 'category-posts' ) . ":" .
@@ -2291,45 +2328,77 @@ class Widget extends \WP_Widget {
 	 * @param string $placeholder   The placeholder to use in the input (should be attribute escaped).
 	 * @param bool   $visible       Indicates if the element should be visible when rendered.
 	 * @param int    $num_rows      Number of rows.
+	 * @param string $after_field   HTML after the field, like placeholder_chips_html().
 	 *
 	 * @return string HTML a P element containing the input, its label, class based on the key
 	 *                and style set to display:none if visibility is off.
 	 */
-	private function get_textarea_html( $instance, $key, $label, $placeholder, $visible, $num_rows ) {
+	private function get_textarea_html( $instance, $key, $label, $placeholder, $visible, $num_rows, $after_field = '' ) {
 
 		$value = $instance[ $key ];
 
 		$ret = '<label for="' . esc_attr( $this->get_field_id( $key ) ) . '">' . $label .
 					'<textarea rows="' . esc_attr( $num_rows ) . '" placeholder="' . $placeholder . '" id="' . esc_attr( $this->get_field_id( $key ) ) . '" name="' . esc_attr( $this->get_field_name( $key ) ) . '" autocomplete="off">' . esc_textarea( $value ) . '</textarea>' .
-				'</label>';
+				'</label>' . $after_field;
 
 		return $this->get_wrap_block_html( $ret, $key, $visible );
 	}
 
 	/**
-	 * The "+ Add Placeholder" button with its menu, as for the template, for
-	 * the placeholders of the page the list is on (archive_placeholders()).
+	 * Chips below a field, a click inserts the placeholder at the cursor, as in the block.
 	 *
-	 * @return string HTML of the button and the menu.
+	 * @param array $chips The text to insert => array( label, description, is meta ).
+	 *                     A meta chip inserts no placeholder but e.g. a new line.
 	 *
-	 * @since 5.1.3
+	 * @return string HTML of the chips.
 	 */
-	private function archive_placeholder_menu_html() {
+	private function placeholder_chips_html( $chips ) {
+		$ret = '<span class="cpwp-placeholder-chips">';
+		foreach ( $chips as $insert => $chip ) {
+			$ret .= '<button type="button" class="cpwp-placeholder-chip' . ( empty( $chip[2] ) ? '' : ' is-meta' ) . '"' .
+				' data-insert="' . esc_attr( $insert ) . '"' .
+				( '' === $chip[1] ? '' : ' title="' . esc_attr( $chip[1] ) . '"' ) . '>' .
+				esc_html( $chip[0] ) . '</button>';
+		}
+		$ret .= '</span>';
+
+		return $ret;
+	}
+
+	/**
+	 * The chips of the placeholders of the page the list is on (archive_placeholders()).
+	 *
+	 * @return string HTML of the chips.
+	 */
+	private function archive_placeholder_chips_html() {
 		$descriptions = array(
 			'archive_title' => __( 'Title of the archive the list is on, e.g. "Category: News"', 'category-posts' ),
 			'archive_name'  => __( 'The same without prefix, e.g. "News"', 'category-posts' ),
 		);
 
-		$ret = '<span class="cat-post-add_premade_templates ' . ( is_customize_preview() ? 'customizer' : 'admin-panel' ) . '">' .
-					'<button type="button" class="button cpwp-open-placholder-dropdown-menu"> + ' . esc_html__( 'Add Placeholder', 'category-posts' ) . '</button>' .
-					'<span class="cpwp-placeholder-dropdown-menu">' .
-						'<i class="cpwp-close-placeholder-dropdown-menu dashicons dashicons-no-alt"></i>';
+		$chips = array();
 		foreach ( $descriptions as $value => $description ) {
-			$ret .= '<span data-value="' . esc_attr( $value ) . '" title="' . esc_attr( $description ) . '">%' . esc_html( $value ) . '%</span>';
+			$chips[ '%' . $value . '%' ] = array( '%' . $value . '%', $description );
 		}
-		$ret .= '</span></span>';
 
-		return $ret;
+		return $this->placeholder_chips_html( $chips );
+	}
+
+	/**
+	 * The chips of the placeholders of the item template.
+	 *
+	 * @return string HTML of the chips.
+	 */
+	private function template_placeholder_chips_html() {
+		$chips = array(
+			"\n"   => array( '↵ ' . __( 'New line', 'category-posts' ), '', true ),
+			"\n\n" => array( '↵ ' . __( 'Empty line', 'category-posts' ), '', true ),
+		);
+		foreach ( array( 'title', 'thumb', 'date', 'excerpt', 'more-link', 'author', 'commentnum', 'post_tag', 'category' ) as $tag ) {
+			$chips[ '%' . $tag . '%' ] = array( '%' . $tag . '%', '' );
+		}
+
+		return $this->placeholder_chips_html( $chips );
 	}
 
 	/**
@@ -2342,19 +2411,20 @@ class Widget extends \WP_Widget {
 	 *                          Should be html escaped.
 	 * @param string $placeholder The placeholder to use in the input. should be attribute escaped.
 	 * @param bool   $visible   Indicates if the element should be visible when rendered.
-	 * @param string $after_label HTML after the label, like archive_placeholder_menu_html().
+	 * @param string $after_label HTML after the label, like a help link.
+	 * @param string $after_field HTML after the field, like placeholder_chips_html().
 	 *
 	 * @return string HTML a P element contaning the input, its label, class based on the key
 	 *                and style set to display:none if visibility is off.
 	 */
-	private function get_text_input_block_html( $instance, $key, $label, $placeholder, $visible, $after_label = '' ) {
+	private function get_text_input_block_html( $instance, $key, $label, $placeholder, $visible, $after_label = '', $after_field = '' ) {
 
 		$value = isset( $instance[ $key ] ) ? $instance[ $key ] : '';
 
 		$ret = '<label for="' . $this->get_field_id( $key ) . "\">\n" .
 					$label . ":\n" . $after_label .
 					'<input placeholder="' . $placeholder . '" id="' . $this->get_field_id( $key ) . '" name="' . $this->get_field_name( $key ) . '" type="text" value="' . esc_attr( $value ) . '" autocomplete="off"/>' . "\n" .
-				"</label>\n";
+				"</label>\n" . $after_field;
 
 		return $this->get_wrap_block_html( $ret, $key, $visible );
 	}
@@ -2534,7 +2604,7 @@ class Widget extends \WP_Widget {
 	private function get_radio_buttons_block_html( $instance, $key, $values, $label, $visible ) {
 
 		$ret = '<label for="' . esc_attr( $this->get_field_id( $key ) ) . "\">" . $label . "</label>\n";
-		$ret .= '<span class="cpwp-right">';
+		$ret .= '<span class="cpwp-right cpwp-radio-buttons">';
 
 		array_map ( function( $value ) use ( &$ret, $instance, $key ) {
 			if ( isset( $instance[ $key ] ) && $instance[ $key ] == $value ) {
@@ -2609,32 +2679,9 @@ class Widget extends \WP_Widget {
 					$label = esc_html__( 'Template', 'category-posts' ) .
 								' <a href="#" class="dashicons toggle-template-help dashicons-editor-help"><span class="screen-reader-text">' . 
 								esc_html__( 'Show template help', 'category-posts' ) . '</span></a>';
-					$class_placement = '';
-					if ( is_customize_preview() ) {
-						$class_placement = 'customizer';
-					} else {
-						$class_placement = 'admin-panel';
-					}
-					$label .= '<span class="cat-post-add_premade_templates ' . $class_placement . '">' .
-								'<button type="button" class="button cpwp-open-placholder-dropdown-menu"> + ' . esc_html__( 'Add Placeholder', 'category-posts' ) . '</button>' .
-									'<span class="cpwp-placeholder-dropdown-menu">' .
-										'<i class="cpwp-close-placeholder-dropdown-menu dashicons dashicons-no-alt"></i>' .
-										'<span data-value="NewLine">' . esc_html__( 'New line', 'category-posts' ) . '</span>' .
-										'<span data-value="EmptyLine">' . esc_html__( 'Empty line', 'category-posts' ) . '</span>' .
-										'<span data-value="title">' . esc_html__( '%title%', 'category-posts' ) . '</span>' .
-										'<span data-value="thumb">' . esc_html__( '%thumb%', 'category-posts' ) . '</span>' .
-										'<span data-value="date">' . esc_html__( '%date%', 'category-posts' ) . '</span>' .
-										'<span data-value="excerpt">' . esc_html__( '%excerpt%', 'category-posts' ) . '</span>' .
-										'<span data-value="more-link">' . esc_html__( '%more-link%', 'category-posts' ) . '</span>' .
-										'<span data-value="author">' . esc_html__( '%author%', 'category-posts' ) . '</span>' .
-										'<span data-value="commentnum">' . esc_html__( '%commentnum%', 'category-posts' ) . '</span>' .
-										'<span data-value="post_tag">' . esc_html__( '%post_tag%', 'category-posts' ) . '</span>' .
-										'<span data-value="category">' . esc_html__( '%category%', 'category-posts' ) . '</span>' .
-									'</span>' .
-								'</span>';
 					?>
 					<?php
-					echo $this->get_textarea_html( $instance, 'template', $label, '', true, 8 );
+					echo $this->get_textarea_html( $instance, 'template', $label, '', true, 8, $this->template_placeholder_chips_html() );
 					preg_match_all( get_template_regex(), $template, $matches );
 					$tags = array();
 					if ( ! empty( $matches[0] ) ) {
